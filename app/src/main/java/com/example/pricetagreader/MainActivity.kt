@@ -90,14 +90,14 @@ class MainActivity : AppCompatActivity() {
     private val LAST_JAPPA_COLOR_KEY = "LastJappaCardColor"
 
     private val premiumPaletteColors = listOf(
-        Color.parseColor("#EEF3FF"), // Royal Ice Blue
-        Color.parseColor("#E8F5E9"), // Mint Emerald Tint
-        Color.parseColor("#FFF8E1"), // Warm Champagne Gold
-        Color.parseColor("#FCE4EC"), // Rose Quartz Blush
-        Color.parseColor("#EDE7F6"), // Soft Lavender Mist
-        Color.parseColor("#E0F7FA"), // Aqua Cyan Breeze
-        Color.parseColor("#1E293B"), // Deep Slate Charcoal
-        Color.parseColor("#2E1065")  // Midnight Plum Velvet
+        Color.parseColor("#EEF3FF"),
+        Color.parseColor("#E8F5E9"),
+        Color.parseColor("#FFF8E1"),
+        Color.parseColor("#FCE4EC"),
+        Color.parseColor("#EDE7F6"),
+        Color.parseColor("#E0F7FA"),
+        Color.parseColor("#1E293B"),
+        Color.parseColor("#2E1065")
     )
 
     private var currentTagForSecondImage: PriceTag? = null
@@ -403,6 +403,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun escapeHtml(value: String): String {
+        return value
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+    }
+
+    private fun cleanJappaAmount(rawJappa: String): String {
+        val trimmed = rawJappa.trim()
+        if (trimmed == "-" || trimmed.isEmpty()) return "-"
+        val withoutPrefix = trimmed.replace(Regex("^[Ee]+"), "").trim()
+        return withoutPrefix.ifEmpty { "-" }
+    }
+
+    private fun formatDateForExcel(rawDate: String): String {
+        val trimmed = rawDate.trim()
+        if (trimmed == "-" || trimmed.isEmpty()) return "-"
+
+        val inputFormats = listOf(
+            SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()),
+            SimpleDateFormat("MM/dd/yyyy", Locale.getDefault()),
+            SimpleDateFormat("d/M/yyyy", Locale.getDefault()),
+            SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        )
+        val outputFormat = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+
+        for (fmt in inputFormats) {
+            fmt.isLenient = false
+            try {
+                val parsed = fmt.parse(trimmed)
+                if (parsed != null) {
+                    return outputFormat.format(parsed)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return trimmed
+    }
+
     private fun exportDataToExcel() {
         lifecycleScope.launch(Dispatchers.IO) {
             val allTags = database.priceTagDao().getAllTags()
@@ -414,18 +454,97 @@ class MainActivity : AppCompatActivity() {
             }
 
             try {
-                val csvHeader = "No.,Salesman,Barcode,Mill Rate,Bill No.,Date,Jappa\n"
-                val csvRows = allTags.joinToString("\n") { tag ->
-                    "${tag.no},${tag.salesman},${tag.barcode},${tag.millRate},${tag.billNo},${tag.date},${tag.jappa}"
-                }
-                val csvContent = csvHeader + csvRows
+                val sb = StringBuilder()
+                sb.append(
+                    """
+                    <html xmlns:o="urn:schemas-microsoft-com:office:office"
+                          xmlns:x="urn:schemas-microsoft-com:office:excel"
+                          xmlns="http://www.w3.org/TR/REC-html40">
+                    <head>
+                        <meta http-equiv="content-type" content="application/vnd.ms-excel; charset=utf-8" />
+                        <style>
+                            table {
+                                border-collapse: collapse;
+                                width: 100%;
+                            }
+                            th, td {
+                                border: 1px solid #334155;
+                                padding: 8px 12px;
+                                text-align: center;
+                                vertical-align: middle;
+                                mso-generic-text-alignment: center;
+                                mso-generic-vertical-alignment: center;
+                            }
+                            th {
+                                font-weight: bold;
+                                background-color: #E2E8F0;
+                                color: #0F172A;
+                            }
+                            .text-col {
+                                mso-number-format: "\@";
+                            }
+                            .date-col {
+                                mso-number-format: "dd\/mm\/yyyy";
+                            }
+                        </style>
+                    </head>
+                    <body>
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th class="text-col">No.</th>
+                                    <th class="text-col">Salesman</th>
+                                    <th class="text-col">Barcode</th>
+                                    <th class="text-col">Mill Rate</th>
+                                    <th class="text-col">Bill No.</th>
+                                    <th class="date-col">Date</th>
+                                    <th class="text-col">Jappa</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                    """.trimIndent()
+                )
 
-                val fileName = "PriceTagData_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())}.csv"
+                for (tag in allTags) {
+                    val noVal = escapeHtml(tag.no.trim())
+                    val salesmanVal = escapeHtml(tag.salesman.trim())
+                    val barcodeVal = escapeHtml(tag.barcode.trim())
+                    val millRateVal = escapeHtml(tag.millRate.trim())
+                    val billNoVal = escapeHtml(tag.billNo.trim())
+                    val dateVal = escapeHtml(formatDateForExcel(tag.date))
+                    val jappaVal = escapeHtml(cleanJappaAmount(tag.jappa))
+
+                    sb.append(
+                        """
+                        <tr>
+                            <td class="text-col">$noVal</td>
+                            <td class="text-col">$salesmanVal</td>
+                            <td class="text-col">$barcodeVal</td>
+                            <td class="text-col">$millRateVal</td>
+                            <td class="text-col">$billNoVal</td>
+                            <td class="date-col">$dateVal</td>
+                            <td class="text-col">$jappaVal</td>
+                        </tr>
+                        """.trimIndent()
+                    )
+                }
+
+                sb.append(
+                    """
+                            </tbody>
+                        </table>
+                    </body>
+                    </html>
+                    """.trimIndent()
+                )
+
+                val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+                val fileName = "PriceTagData_$timestamp.xls"
 
                 val fos: OutputStream? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
                         put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                        put(MediaStore.Downloads.MIME_TYPE, "text/csv")
+                        put(MediaStore.Downloads.MIME_TYPE, "application/vnd.ms-excel")
                         put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                     }
                     val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -437,11 +556,11 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 fos?.use {
-                    it.write(csvContent.toByteArray())
+                    it.write(sb.toString().toByteArray(Charsets.UTF_8))
                 }
 
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, "Exported successfully to Downloads/$fileName", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "Exported to Downloads/$fileName", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
